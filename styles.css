@@ -1804,3 +1804,93 @@ select:focus-visible {
         align-content: center
     }
 }
+
+/* Registration confirmation pop-up */
+.confirm-dialog {
+    width: min(440px, calc(100% - 24px));
+    max-height: 90vh;
+    border: 0;
+    border-top: 5px solid var(--m);
+    border-radius: 8px;
+    padding: 20px;
+    color: var(--ink)
+}
+
+.confirm-dialog::backdrop {
+    background: rgba(30, 8, 16, .6)
+}
+
+.confirm-dialog h3 {
+    margin: 0 0 12px;
+    color: var(--m)
+}
+
+.confirm-dialog dl {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 6px 14px;
+    margin: 0 0 16px;
+    font-size: .84rem
+}
+
+.confirm-dialog dt {
+    color: var(--muted)
+}
+
+.confirm-dialog dd {
+    margin: 0;
+    font-weight: 650;
+    overflow-wrap: anywhere
+}
+
+.confirm-check {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    font-size: .84rem;
+    line-height: 1.45;
+    cursor: pointer
+}
+
+.confirm-check input {
+    width: 20px;
+    height: 20px;
+    flex: none;
+    margin: 0;
+    accent-color: var(--m)
+}
+
+.confirm-error {
+    margin: 8px 0 0;
+    color: var(--red);
+    font-size: .8rem;
+    font-weight: 700
+}
+
+.confirm-error:empty {
+    display: none
+}
+
+/* Permit revocation */
+.badge.revoked {
+    color: var(--red);
+    background: var(--rbg)
+}
+
+.confirm-dialog textarea {
+    width: 100%;
+    padding: 10px 11px;
+    border: 1px solid #ded8dc;
+    border-radius: 5px;
+    font: inherit;
+    resize: vertical
+}
+
+.confirm-dialog textarea:focus-visible {
+    outline: 3px solid #d89bad;
+    outline-offset: 2px
+}
+
+.confirm-dialog textarea[aria-invalid="true"] {
+    border-color: var(--red)
+}
