@@ -1894,3 +1894,44 @@ select:focus-visible {
 .confirm-dialog textarea[aria-invalid="true"] {
     border-color: var(--red)
 }
+
+/* Application cancellation */
+.badge.canceled {
+    color: var(--muted);
+    background: #eee9eb
+}
+
+.reason-list {
+    border: 0;
+    padding: 0;
+    margin: 0 0 10px;
+    min-width: 0
+}
+
+.reason-list legend {
+    font-weight: 700;
+    font-size: .84rem;
+    margin-bottom: 6px;
+    padding: 0
+}
+
+.reason-list label {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    padding: 7px 0;
+    font-size: .84rem;
+    cursor: pointer
+}
+
+.reason-list input {
+    width: 18px;
+    height: 18px;
+    flex: none;
+    margin: 0;
+    accent-color: var(--m)
+}
+
+.confirm-dialog [hidden] {
+    display: none
+}
