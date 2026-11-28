@@ -500,7 +500,7 @@
       '" value="' +
       esc(state.search) +
       '"><select class="filter" id="statusFilter"><option value="all">All statuses</option>' +
-      ["pending", "correction", "approved", "rejected"]
+      ["pending", "correction", "approved", "rejected", "revoked"]
         .map((s) => {
           return (
             '<option value="' +
@@ -532,7 +532,9 @@
               '">Correction</button><button class="btn danger small" data-act="reject" data-id="' +
               esc(x.id) +
               '">Reject</button></div>'
-            : "";
+            : admin() && !readOnly && x.status === "approved"
+              ? '<button class="btn danger small" data-act="revoke" data-id="' + esc(x.id) + '">Revoke permit</button>'
+              : "";
         return (
           '<tr><td><span class="primary-text">' +
           esc(x.id) +
@@ -553,7 +555,13 @@
           "</td><td>" +
           badge(x.status) +
           (x.permit
-            ? '<span class="secondary-text">' + esc(x.permit) + "<br>Valid through " + date(x.expires) + "</span>"
+            ? '<span class="secondary-text">' +
+              esc(x.permit) +
+              "<br>" +
+              (x.status === "revoked"
+                ? "Revoked " + date(x.revokedOn) + "<br>Reason: " + esc(x.revokeReason)
+                : "Valid through " + date(x.expires)) +
+              "</span>"
             : "") +
           "</td>" +
           (readOnly ? "" : "<td>" + actions + "</td>") +
@@ -604,6 +612,9 @@
         "</strong></div><div><small>Campus presence</small><strong>" +
         esc(r.gate) +
         "</strong></div></div>" +
+        (r.status === "revoked"
+          ? '<div class="notice warn"><strong>Revoked ' + date(r.revokedOn) + ":</strong> " + esc(r.revokeReason) + "</div>"
+          : "") +
         '<div class="notice ' +
         (valid ? "success-note" : "warn") +
         '">' +
@@ -720,7 +731,7 @@
       : state.role === "Security Personnel"
         ? ["Verify permits", "Record entry and exit"]
         : admin()
-          ? ["Review applications", "Issue or reject permits", "View reports"]
+          ? ["Review applications", "Issue, reject, or revoke permits", "View reports"]
           : ["View system overview", "Manage stored records"];
     return (
       heading("My profile", "") +
@@ -809,7 +820,7 @@
     );
     view();
   }
-  function submit(form) {
+  function submit(form, confirmed) {
     const f = new FormData(form),
       r = records(),
       plate = String(f.get("plate")).trim().toUpperCase(),
@@ -834,6 +845,10 @@
       toast("That plate is already registered.", true);
       return;
     }
+    if (!confirmed) {
+      confirmSubmission(form, plate, file.name);
+      return;
+    }
     r.push({
       id: "V-" + (Math.max(1000, ...r.map((x) => Number(String(x.id).slice(2)) || 0)) + 1),
       owner: String(f.get("owner")).trim(),
@@ -855,6 +870,125 @@
     state.filter = "all";
     toast("Application submitted.");
     render();
+  }
+  // Pop-up for invalidating an issued permit. Needs a reason.
+  function confirmRevoke(id) {
+    if (!admin()) {
+      toast("Only the campus security administrator can revoke permits.", true);
+      return;
+    }
+    const record = records().find((x) => x.id === id);
+    if (!record || record.status !== "approved") return;
+    const dialog = document.createElement("dialog");
+    dialog.className = "confirm-dialog";
+    dialog.setAttribute("aria-labelledby", "revokeTitle");
+    dialog.innerHTML = `
+      <form novalidate>
+        <h3 id="revokeTitle">Revoke permit</h3>
+        <dl>
+          <dt>Permit</dt><dd>${esc(record.permit)}</dd>
+          <dt>Owner</dt><dd>${esc(record.owner)}</dd>
+          <dt>Plate number</dt><dd>${esc(record.plate)}</dd>
+        </dl>
+        <div class="field">
+          <label for="revokeReason">Reason *</label>
+          <textarea id="revokeReason" rows="3" maxlength="200" aria-describedby="revokeError"></textarea>
+        </div>
+        <p class="confirm-error" id="revokeError" role="alert"></p>
+        <div class="form-actions">
+          <button class="btn quiet" type="button">Cancel</button>
+          <button class="btn danger" type="submit">Revoke permit</button>
+        </div>
+      </form>`;
+    const reason = dialog.querySelector("#revokeReason");
+    const error = dialog.querySelector("#revokeError");
+
+    reason.addEventListener("input", () => {
+      error.textContent = "";
+      reason.removeAttribute("aria-invalid");
+    });
+    dialog.querySelector('button[type="button"]').addEventListener("click", () => dialog.close());
+    dialog.querySelector("form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const text = reason.value.trim();
+      if (text.length < 5) {
+        error.textContent = "Enter a reason of at least 5 characters.";
+        reason.setAttribute("aria-invalid", "true");
+        reason.focus();
+        return;
+      }
+      dialog.close();
+      revoke(id, text);
+    });
+    dialog.addEventListener("close", () => dialog.remove());
+
+    root.appendChild(dialog);
+    dialog.showModal();
+    reason.focus();
+  }
+  function revoke(id, reason) {
+    if (!admin()) return;
+    const list = records();
+    const record = list.find((x) => x.id === id);
+    if (!record || record.status !== "approved") return;
+    record.status = "revoked";
+    record.revokedOn = iso(0);
+    record.revokeReason = reason;
+    if (!save(list)) return;
+    toast("Permit " + record.permit + " revoked.");
+    view();
+  }
+  // Pop-up shown after the form passes validation.
+  function confirmSubmission(form, plate, fileName) {
+    const f = new FormData(form);
+    const dialog = document.createElement("dialog");
+    dialog.className = "confirm-dialog";
+    dialog.setAttribute("aria-labelledby", "confirmTitle");
+    dialog.innerHTML = `
+      <form novalidate>
+        <h3 id="confirmTitle">Confirm registration</h3>
+        <dl>
+          <dt>Plate number</dt><dd>${esc(plate)}</dd>
+          <dt>Make and model</dt><dd>${esc(f.get("make"))}</dd>
+          <dt>Color</dt><dd>${esc(f.get("color"))}</dd>
+          <dt>Document</dt><dd>${esc(fileName)}</dd>
+          <dt>Document expiry</dt><dd>${date(f.get("docExpiry"))}</dd>
+        </dl>
+        <label class="confirm-check">
+          <input type="checkbox" id="confirmBox" aria-describedby="confirmError">
+          <span>I confirm that these details are correct and I want to submit this registration.</span>
+        </label>
+        <p class="confirm-error" id="confirmError" role="alert"></p>
+        <div class="form-actions">
+          <button class="btn quiet" type="button">Cancel</button>
+          <button class="btn primary" type="submit">Confirm submission</button>
+        </div>
+      </form>`;
+    const box = dialog.querySelector("#confirmBox");
+    const error = dialog.querySelector("#confirmError");
+
+    box.addEventListener("change", () => {
+      error.textContent = "";
+      box.removeAttribute("aria-invalid");
+    });
+    dialog.querySelector('button[type="button"]').addEventListener("click", () => dialog.close());
+    dialog.querySelector("form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (!box.checked) {
+        error.textContent = "Check the box to confirm your registration.";
+        box.setAttribute("aria-invalid", "true");
+        box.focus();
+        return;
+      }
+      dialog.close();
+      submit(form, true);
+    });
+    // Closing by Cancel or Escape keeps the filled-in form as it was.
+    dialog.addEventListener("close", () => dialog.remove());
+
+    root.appendChild(dialog);
+    dialog.showModal();
+    box.focus();
   }
   function check() {
     const el = document.getElementById("lookup"),
@@ -948,14 +1082,18 @@
   }
   function exportVehicles() {
     csv(
-      [["Application", "Owner", "Affiliation", "Plate", "Vehicle", "Status", "Permit", "Expiry"]].concat(
+      [["Application", "Owner", "Affiliation", "Plate", "Vehicle", "Status", "Permit", "Expiry", "Revoked on", "Revocation reason"]].concat(
         records().map((x) => {
-          return [x.id, x.owner, x.affiliation, x.plate, x.make, x.status, x.permit, x.expires];
+          return [x.id, x.owner, x.affiliation, x.plate, x.make, x.status, x.permit, x.expires, x.revokedOn, x.revokeReason];
         }),
       ),
       "vehicle-registration-summary.csv",
     );
   }
+  root.addEventListener("click", (e) => {
+    const button = e.target.closest('[data-act="revoke"]');
+    if (button) confirmRevoke(button.dataset.id);
+  });
   root.addEventListener("click", (e) => {
     const t = e.target.closest("[data-view],[data-act],[data-login]");
     if (!t) return;
