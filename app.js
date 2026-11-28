@@ -500,7 +500,7 @@
       '" value="' +
       esc(state.search) +
       '"><select class="filter" id="statusFilter"><option value="all">All statuses</option>' +
-      ["pending", "correction", "approved", "rejected", "revoked"]
+      ["pending", "correction", "approved", "rejected", "revoked", "canceled"]
         .map((s) => {
           return (
             '<option value="' +
@@ -534,7 +534,11 @@
               '">Reject</button></div>'
             : admin() && !readOnly && x.status === "approved"
               ? '<button class="btn danger small" data-act="revoke" data-id="' + esc(x.id) + '">Revoke permit</button>'
-              : "";
+              : owner() && !readOnly && (x.status === "pending" || x.status === "correction")
+                ? '<button class="btn danger small" data-act="cancel-application" data-id="' +
+                  esc(x.id) +
+                  '">Cancel application</button>'
+                : "";
         return (
           '<tr><td><span class="primary-text">' +
           esc(x.id) +
@@ -554,6 +558,9 @@
           date(x.docExpiry) +
           "</td><td>" +
           badge(x.status) +
+          (x.status === "canceled"
+            ? '<span class="secondary-text">Canceled ' + date(x.canceledOn) + "<br>Reason: " + esc(x.cancelReason) + "</span>"
+            : "") +
           (x.permit
             ? '<span class="secondary-text">' +
               esc(x.permit) +
@@ -727,7 +734,7 @@
   function profilePage() {
     const p = account();
     const permissions = owner()
-      ? ["Register a vehicle", "View personal applications"]
+      ? ["Register a vehicle", "View personal applications", "Cancel pending applications"]
       : state.role === "Security Personnel"
         ? ["Verify permits", "Record entry and exit"]
         : admin()
@@ -841,7 +848,7 @@
       toast("Choose a file under 5 MB.", true);
       return;
     }
-    if (r.some((x) => key(x.plate) === key(plate))) {
+    if (r.some((x) => x.status !== "canceled" && key(x.plate) === key(plate))) {
       toast("That plate is already registered.", true);
       return;
     }
@@ -870,6 +877,102 @@
     state.filter = "all";
     toast("Application submitted.");
     render();
+  }
+  const cancelReasons = [
+    "Wrong vehicle information",
+    "Wrong or outdated document",
+    "I no longer need a permit",
+    "I no longer use this vehicle",
+    "Other",
+  ];
+  function canCancel(record) {
+    return !!(
+      owner() &&
+      record &&
+      record.owner === profileOwner(state.role) &&
+      (record.status === "pending" || record.status === "correction")
+    );
+  }
+  // Pop-up for canceling an application. A reason must be chosen.
+  function confirmCancel(id) {
+    const record = records().find((x) => x.id === id);
+    if (!canCancel(record)) {
+      toast("This application can no longer be canceled.", true);
+      return;
+    }
+    const dialog = document.createElement("dialog");
+    dialog.className = "confirm-dialog";
+    dialog.setAttribute("aria-labelledby", "cancelTitle");
+    dialog.innerHTML = `
+      <form novalidate>
+        <h3 id="cancelTitle">Cancel application</h3>
+        <dl>
+          <dt>Application</dt><dd>${esc(record.id)}</dd>
+          <dt>Plate number</dt><dd>${esc(record.plate)}</dd>
+        </dl>
+        <fieldset class="reason-list" aria-describedby="cancelError">
+          <legend>Why are you canceling? *</legend>
+          ${cancelReasons
+            .map((text) => `<label><input type="radio" name="reason" value="${esc(text)}"><span>${esc(text)}</span></label>`)
+            .join("")}
+        </fieldset>
+        <div class="field" id="otherField" hidden>
+          <label for="otherReason">Please state your reason *</label>
+          <textarea id="otherReason" rows="2" maxlength="200"></textarea>
+        </div>
+        <p class="confirm-error" id="cancelError" role="alert"></p>
+        <div class="form-actions">
+          <button class="btn quiet" type="button">Keep application</button>
+          <button class="btn danger" type="submit">Cancel application</button>
+        </div>
+      </form>`;
+    const error = dialog.querySelector("#cancelError");
+    const otherField = dialog.querySelector("#otherField");
+    const other = dialog.querySelector("#otherReason");
+    const chosen = () => dialog.querySelector('input[name="reason"]:checked');
+
+    dialog.addEventListener("change", (e) => {
+      if (e.target.name !== "reason") return;
+      error.textContent = "";
+      otherField.hidden = e.target.value !== "Other";
+    });
+    other.addEventListener("input", () => (error.textContent = ""));
+    dialog.querySelector('button[type="button"]').addEventListener("click", () => dialog.close());
+    dialog.querySelector("form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const option = chosen();
+      if (!option) {
+        error.textContent = "Select a reason before canceling your application.";
+        dialog.querySelector('input[name="reason"]').focus();
+        return;
+      }
+      let reason = option.value;
+      if (reason === "Other") {
+        if (other.value.trim().length < 5) {
+          error.textContent = "State your reason in at least 5 characters.";
+          other.focus();
+          return;
+        }
+        reason = "Other: " + other.value.trim();
+      }
+      dialog.close();
+      cancelApplication(id, reason);
+    });
+    dialog.addEventListener("close", () => dialog.remove());
+
+    root.appendChild(dialog);
+    dialog.showModal();
+  }
+  function cancelApplication(id, reason) {
+    const list = records();
+    const record = list.find((x) => x.id === id);
+    if (!canCancel(record)) return;
+    record.status = "canceled";
+    record.canceledOn = iso(0);
+    record.cancelReason = reason;
+    if (!save(list)) return;
+    view();
+    toast("Application successfully canceled.");
   }
   // Pop-up for invalidating an issued permit. Needs a reason.
   function confirmRevoke(id) {
@@ -997,9 +1100,8 @@
       toast("Enter a permit code or plate number.", true);
       return;
     }
-    const x = records().find((v) => {
-      return (v.permit && key(v.permit) === q) || key(v.plate) === q;
-    });
+    const matches = records().filter((v) => (v.permit && key(v.permit) === q) || key(v.plate) === q);
+    const x = matches.find((v) => v.status !== "canceled") || matches[0];
     state.verification = x ? { id: x.id } : { id: "" };
     view();
     if (x && isValid(x)) toast("Permit record found. Compare the plate with the vehicle.");
@@ -1082,9 +1184,9 @@
   }
   function exportVehicles() {
     csv(
-      [["Application", "Owner", "Affiliation", "Plate", "Vehicle", "Status", "Permit", "Expiry", "Revoked on", "Revocation reason"]].concat(
+      [["Application", "Owner", "Affiliation", "Plate", "Vehicle", "Status", "Permit", "Expiry", "Revoked on", "Revocation reason", "Canceled on", "Cancellation reason"]].concat(
         records().map((x) => {
-          return [x.id, x.owner, x.affiliation, x.plate, x.make, x.status, x.permit, x.expires, x.revokedOn, x.revokeReason];
+          return [x.id, x.owner, x.affiliation, x.plate, x.make, x.status, x.permit, x.expires, x.revokedOn, x.revokeReason, x.canceledOn, x.cancelReason];
         }),
       ),
       "vehicle-registration-summary.csv",
@@ -1093,6 +1195,8 @@
   root.addEventListener("click", (e) => {
     const button = e.target.closest('[data-act="revoke"]');
     if (button) confirmRevoke(button.dataset.id);
+    const cancel = e.target.closest('[data-act="cancel-application"]');
+    if (cancel) confirmCancel(cancel.dataset.id);
   });
   root.addEventListener("click", (e) => {
     const t = e.target.closest("[data-view],[data-act],[data-login]");
